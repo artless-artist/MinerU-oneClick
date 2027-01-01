@@ -1,8 +1,8 @@
-# MinerU 4.0.10 便携版（Windows x64）
+# MinerU 便携版（Windows x64）
 
 MinerU: 把 PDF / 图片 / Word / PPT / Excel 等文档转成结构化 Markdown 等格式，便于AI进行解析的开源项目，源项目地址：[opendatalab/MinerU](https://github.com/opendatalab/MinerU)
 
-本项目为 MinerU的 Windows版本免安装整合包，内置一键启动、环境自检，**首次启动时自动补齐组件**（Python 依赖 + 模型权重），不含任何对 MinerU 源码的修改。
+本项目为 MinerU 的 Windows版本免安装整合包，内置一键启动、环境自检，**首次启动时自动补齐组件**（Python 依赖 + 模型权重），不含任何对 MinerU 源码的修改。
 
 本整合包具体特性如下：
 
@@ -38,7 +38,7 @@ MinerU: 把 PDF / 图片 / Word / PPT / Excel 等文档转成结构化 Markdown 
   [0] 退出
 ```
 
-也可以直接把 PDF 拖到 `启动MinerU.bat` 上，跳过菜单直接解析
+也可以直接把 PDF 拖到 `启动MinerU.bat` 上，或者直接使用 AI Agent 调用，跳过菜单直接解析
 
 ---
 
@@ -106,17 +106,17 @@ runtime\python\python.exe app\cli.py mineru-kit parse 文档.pdf -o output --tie
 
 ## 升级 MinerU
 
-上游发了新版本，**不用重新下载整个整合包** —— 模型（约 3 GB）、`output` 里的结果、你的档位设置都不受影响，只换程序部分。
+上游发了新版本，**不用重新下载整个整合包** ，原本下载好的模型（约 3 GB）、`output` 里的结果以及档位设置都不受影响，只换程序部分（注意，有时上游产生的更新会影响整合包的运行，可以告知我进行修改，或者找 AI 自行修复）。
 
-在菜单里选 **`[6] 升级 MinerU`**：它会列出可安装的版本 → 确认后走国内镜像升级 → 自动做三件收尾：
+在菜单里选 **`[6] 升级 MinerU`**：它会列出可安装的版本，在确认后走国内镜像升级，并自动做三件收尾：
 
 1. **冒烟测试**：把 7 个命令入口逐个 import 一遍，并检查网页界面扩展（4.5 起是独立包 `mineru-webui`）是否齐备 —— 撞出「新版改了模块结构 / 拆包」这类 pip 查不出的问题；
 2. **同步自写层**：改掉 `app\pkg_info.py` 里的 `MINERU_VERSION`，并按当前环境重新生成 `requirements.lock.txt`；
-3. **校验模型清单**：问新版「你期望哪些模型仓库和权重文件」，和本包登记的清单比对，变了会告诉你。
+3. **校验模型清单**：问新版期望哪些模型仓库和权重文件，和本包登记的清单比对，变了会告诉你。
 
 升级后横幅与**窗口标题栏**都会自动显示新版本号（运行时读已安装包的 `dist-info`，不依赖任何文件被改写）。
 
-若冒烟测试没过，菜单里可以直接回退到旧版本。
+若出错，可以告知作者或 AI 进行修复，或回退到旧版本暂时使用。
 
 手动升级（等价做法）：
 
@@ -124,21 +124,21 @@ runtime\python\python.exe app\cli.py mineru-kit parse 文档.pdf -o output --tie
 runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mirrors.aliyun.com/pypi/simple
 ```
 
+### 升级过程中产生过现已修复的问题
 > **4.5 起 WebUI 拆成了独立分发包**：`mineru-webui` 只挂在 `mineru[webui]` extra 上，核心包不再依赖 gradio。
 > 只装 `mineru==X` 的话，菜单 `[1]` 启动会报「请运行 pip install "mineru[webui]==X" 安装 WebUI」。
 > 菜单 `[6]` 和 `[5]` 现已统一带 `[webui]` 安装，自检 `[4]` 也会把 `mineru-webui` 单列一行。
 
 > 镜像换成 `https://pypi.tuna.tsinghua.edu.cn/simple` 也行，但清华源偶尔对 mineru 的 wheel 文件返回 403，遇到就换阿里云。
 
-**为什么升级后还得动自写层？** `app\pkg_info.py` 的 `MINERU_VERSION` 和 `requirements.lock.txt`
+>**为什么升级后还得动自写层？** `app\pkg_info.py` 的 `MINERU_VERSION` 和 `requirements.lock.txt`
 是照当前版本写死的：`bootstrap` 补齐依赖时**第一个计划就是 `-r requirements.lock.txt`**，
 不改这两处，下次菜单 `[5]` 补依赖会把刚升上去的版本**降级回旧版**。菜单 `[6]` 会自动处理，手动升级请自己改。
 
-**什么情况不能只换程序**：新版要求更高的 Python、改了命令名或档位名 —— 那要改 `app\` 里的几个常量
+>**什么情况不能只换程序**：新版要求更高的 Python、改了命令名或档位名 —— 那要改 `app\` 里的几个常量
 （`env_setup.VLM_TIERS`、`cli.py` 的入口表、`launcher.py` 的档位文案）；只有**换了模型仓库**才需要重下模型。
-升级后跑一次菜单 `[4]` 环境自检即可确认。
-
-> **4.1 起已经踩过的一个坑**：上游把 WebUI 的档位上限参数从 `--api-server-tier` 改名成 `--tier`，
+升级后跑一次菜单 `[4]` 环境自检即可确认。 
+**4.1 起已经踩过的一个坑**：上游把 WebUI 的档位上限参数从 `--api-server-tier` 改名成 `--tier`，
 > 并且把 `advanced` 拆成了独立一档（旧的 `standard` 放四档，新的 `standard` 只放三档）。
 > 启动器现在**不写死**这个参数：选项名从上游 webui 命令的声明里探，取值从上游档位映射表反查，
 > 探不到就不传（退回上游默认）。所以这类改名以后不用再改代码。
@@ -148,7 +148,7 @@ runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mi
 ## 在 AI Agent 中使用（可选）
 
 如果希望完全由AI代劳，本包自带一个**已适配便携版的 Agent Skill**，放在  
-`skills\mineru-portable\SKILL.md`。直接告诉AI去安装 `skills\mineru-portable` 的 skills 即可，装好之后，直接对 Agent 说“帮我读一下这份 PDF 讲了什么”，它就自己调包内命令、把结果读出来回答你。
+`skills\mineru-portable\SKILL.md`。直接告诉AI去安装 `skills\mineru-portable` 的 skills 并告知 MinerU 的文件路径即可，装好之后，直接对 Agent 说“帮我读一下这份 PDF 讲了什么”，它就自己调包内命令、把结果读出来回答你。
 
 这个 skill 是 MinerU 官方 skill 的便携适配版，主要差异：
 
