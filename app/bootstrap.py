@@ -67,7 +67,7 @@ def _pip(args: list[str], index: str | None = None) -> int:
 # 依赖
 # --------------------------------------------------------------------------
 def install_deps() -> bool:
-    """安装/补齐 Python 依赖。优先按锁定表精确复现，失败再退回只装 mineru。"""
+    """安装/补齐 Python 依赖。优先按锁定表精确复现，失败再退回只装 mineru（带 webui extra）。"""
     print()
     print("  [1/2] 补齐 Python 依赖（首次约需 900 MB 下载，走国内镜像）")
     plans: list[tuple[list[str], str]] = []
@@ -78,6 +78,11 @@ def install_deps() -> bool:
     local_whl = sorted(env_setup.ROOT.glob("mineru-*.whl"))
     if local_whl:
         plans.append(([str(local_whl[-1])], f"包内 {local_whl[-1].name}"))
+    # 4.5 起上游把 WebUI 拆成 mineru-webui，只挂在 mineru[webui] extra 上：
+    # 只写 mineru==X 装不到它（菜单 [1] 会报「请运行 pip install "mineru[webui]==X"」）。
+    # 对没有这个 extra 的旧版，pip 只是警告一句、照常安装，所以带 extra 的写法通用。
+    webui_spec = f"mineru[webui]=={MINERU_VERSION}"
+    plans.append(([webui_spec], webui_spec))
     plans.append(([f"mineru=={MINERU_VERSION}"], f"mineru=={MINERU_VERSION}"))
 
     # 先尽力更新 pip，老 pip 解析新轮子元数据可能出错
@@ -90,10 +95,17 @@ def install_deps() -> bool:
             print(f"        尝试 {label}  ← {index}")
             # 新装的包在同一个 site-packages 目录里，清一次导入缓存让 find_spec 立刻能看见
             importlib.invalidate_caches()
-            if _pip(args, index) == 0 and pkg_info.deps_ready():
-                print("        [完成] 依赖已就绪")
-                return True
-        print(f"        [失败] {label} 未能装全，换下一种方式")
+            code = _pip(args, index)
+            importlib.invalidate_caches()
+            if code == 0:
+                if pkg_info.deps_ready():
+                    print("        [完成] 依赖已就绪")
+                    return True
+                # 装成功了却还缺件：换镜像重装同一个计划没用，直接换下一种
+                print("        [跳过] 已装但仍有缺项，换下一种方式")
+                break
+        else:
+            print(f"        [失败] {label} 未能装全，换下一种方式")
     return False
 
 
@@ -189,7 +201,9 @@ def upgrade_mineru(target: str) -> bool:
     print()
     for index in PIP_INDEXES:
         print(f"        来源 {index}")
-        code = _pip(["--upgrade", f"mineru=={target}"], index)
+        # 带 [webui]：4.5 起 WebUI 是独立分发包，不带 extra 就装不到，
+        # 菜单 [1] 会报缺 mineru-webui；旧版没有这个 extra 时 pip 仅警告、不影响安装。
+        code = _pip(["--upgrade", f"mineru[webui]=={target}"], index)
         installed = pkg_info.mineru_version()
         if code == 0 and installed == target:
             return True
@@ -205,12 +219,17 @@ def smoke_test() -> tuple[bool, list[str]]:
 
     这才是本次升级真正依赖的对外契约 —— 上游若改了模块路径，pip 不会报错，
     但菜单和命令行会当场失灵，所以宁可在这里花十几秒先撞出来。
+    另外顺带查一次「网页界面扩展」（4.5 起 WebUI 是独立分发包 mineru-webui，
+    只在 mineru[webui] extra 里）—— 它的缺失在 import webui 命令时不会暴露。
     """
     import cli  # 同层模块：命令入口表以它为准，避免这里再抄一份
 
     modules = sorted({module for module, _attr in cli.COMMANDS.values()})
+    app_dir = str(env_setup.ROOT / "app")
     script = (
-        "import importlib, importlib.metadata as md\n"
+        "import importlib, importlib.metadata as md, sys\n"
+        f"sys.path.insert(0, {app_dir!r})\n"
+        "import pkg_info\n"
         f"mods = {modules!r}\n"
         "bad = []\n"
         "for name in mods:\n"
@@ -219,6 +238,8 @@ def smoke_test() -> tuple[bool, list[str]]:
         "    except BaseException as exc:\n"
         "        bad.append('%s -> %s: %s' % (name, type(exc).__name__, exc))\n"
         "print('SMOKE_VERSION ' + md.version('mineru'))\n"
+        "for problem in pkg_info.webui_problems():\n"
+        "    print('SMOKE_WEBUI ' + problem)\n"
         "for line in bad:\n"
         "    print('SMOKE_BAD ' + line)\n"
     )
@@ -246,11 +267,13 @@ def smoke_test() -> tuple[bool, list[str]]:
             notes.append("mineru 版本 = " + line.split(" ", 1)[-1])
         elif line.startswith("SMOKE_BAD"):
             notes.append("导入失败 " + line.split(" ", 1)[-1])
+        elif line.startswith("SMOKE_WEBUI"):
+            notes.append("网页界面 " + line.split(" ", 1)[-1])
     if not seen_version:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
         notes.append("冒烟测试整体失败（退出码 %s）：%s" % (proc.returncode, " / ".join(tail)))
         return False, notes
-    ok = not any(n.startswith("导入失败") for n in notes)
+    ok = not any(n.startswith("导入失败") or n.startswith("网页界面") for n in notes)
     return ok, notes
 
 
@@ -300,7 +323,7 @@ def _regenerate_lockfile(version: str) -> str | None:
         "# 由包内 pip freeze 生成（菜单 [6] 升级 MinerU 时自动重新生成）。\n"
         f"# 生成环境：{platform.system()} {platform.machine()} / CPython {platform.python_version()}\n"
         "# 使用：runtime\\python\\python.exe -m pip install -r requirements.lock.txt\n"
-        f"# 不想锁版本时可改用：pip install mineru=={version}\n"
+        f"# 不想锁版本时可改用：pip install \"mineru[webui]=={version}\"\n"
     )
     try:
         LOCK_FILE.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
@@ -448,6 +471,7 @@ def ensure_ready(
         return True
 
     missing = pkg_info.missing_modules()
+    dep_issues = pkg_info.deps_problems()      # 核心模块 + WebUI 扩展（4.5 起独立分发）
     small, vlm = pkg_info.models_ready()
 
     # 已表达过偏好：以它为准，不再拿「模型齐不齐」去打扰使用者。
@@ -455,7 +479,7 @@ def ensure_ready(
     if chosen is not None:
         tier = chosen
 
-    ready_now = not missing and pkg_info.models_ready_for(tier)
+    ready_now = not dep_issues and pkg_info.models_ready_for(tier)
     if ready_now:
         return True  # 常用路径：全量包 / 已补齐 / basic 用户，零开销跳过
 
@@ -478,8 +502,12 @@ def ensure_ready(
     print(f"  模型目录 : {env_setup.MODELS_DIR}")
     if missing:
         print(f"  Python 依赖 : 缺少 {len(missing)} 项 -> {', '.join(m for m, _ in missing)}")
+    elif pkg_info.webui_problems():
+        print("  Python 依赖 : 核心齐全，网页界面扩展待补")
     else:
         print("  Python 依赖 : 就绪")
+    for issue in pkg_info.webui_problems():
+        print(f"  网页界面 : {issue}")
     print(f"  模型权重 : 小模型 {'就绪' if small else '缺失'} / 版面 VLM {'就绪' if vlm else '缺失'}")
     print(f"  本次档位 : {tier}" + ("" if need_models else "（已就绪，无需下载）"))
     print(LINE)
@@ -488,7 +516,7 @@ def ensure_ready(
         print("  想跳过请按 Ctrl+C，或用环境变量 MINERU_SKIP_SETUP=1 启动。")
     print()
 
-    if missing and not install_deps():
+    if dep_issues and not install_deps():
         print()
         print(LINE)
         print("  [失败] Python 依赖未能装全。请检查网络后重试；")

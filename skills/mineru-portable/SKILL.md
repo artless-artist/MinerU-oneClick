@@ -214,7 +214,7 @@ RuntimeError: No mapping for the Unicode character exists in the target multi-by
 - **下载是按档位精确的**：`--tier basic` 只会下 ONNX 小模型，**不会**顺带下版面 VLM（上游依据 `resolved_tier` 决定是否追加 VLM 仓库）。只想要 basic 的用户可以放心跑补齐。
 - 下载需要联网，模型来自 ModelScope（包内已默认国内源）。
 - 用户也可以双击 `启动MinerU.bat` 用菜单 `[5]` 交互式补齐——那不属于 Agent 的活。
-- **上游版本升级走菜单 `[6]`**（它升完会自动同步 `pkg_info.MINERU_VERSION` 与 `requirements.lock.txt`）。别绕过菜单自己 `pip install --upgrade mineru`：不改那两处，下次补齐依赖会把版本降级回去。同理，这也**不属于 Agent 的活**——升级要联网、要确认，交给用户点。
+- **上游版本升级走菜单 `[6]`**（它升完会自动同步 `pkg_info.MINERU_VERSION` 与 `requirements.lock.txt`）。别绕过菜单自己 `pip install --upgrade mineru`：不改那两处，下次补齐依赖会把版本降级回去；4.5 起 WebUI 拆成了独立包，还得写成 `mineru[webui]` 才装得到（否则菜单 `[1]` 报「请运行 pip install "mineru[webui]==<版本>"」）。同理，这也**不属于 Agent 的活**——升级要联网、要确认，交给用户点。
 - 整合包的档位偏好记在 `<KIT>/data/models/.tier_choice`（一行 `basic` 或 `standard`）。需要知道"用户平时用哪档"时读它；它**不等于**本次该用的档位，仍按 §5.2 的规则判断。
 
 ## 7. 隐私规则

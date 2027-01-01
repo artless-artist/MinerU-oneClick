@@ -50,7 +50,7 @@ REQUIRED_MODULES: tuple[tuple[str, str], ...] = (
     ("docvortex", "文档解析内核"),
 )
 
-MINERU_VERSION = "4.1.3"
+MINERU_VERSION = "4.5.8"
 LOCK_FILE = ROOT / "requirements.lock.txt"
 PYTHON_EXE = PYTHON_DIR / "python.exe"
 LLAMA_SERVER = PYTHON_DIR / "Lib" / "site-packages" / "mineru_llama_cpp" / "bin" / "llama-server.exe"
@@ -170,7 +170,7 @@ def missing_modules() -> list[tuple[str, str]]:
 
 
 def deps_ready() -> bool:
-    return not missing_modules()
+    return not deps_problems()
 
 
 def mineru_version() -> str | None:
@@ -178,6 +178,101 @@ def mineru_version() -> str | None:
         return importlib.metadata.version("mineru")
     except Exception:  # noqa: BLE001
         return None
+
+
+# --------------------------------------------------------------------------
+# 上游 WebUI 扩展：4.5 起 WebUI 拆成独立分发包，只在 mineru[webui] extra 里
+# --------------------------------------------------------------------------
+# 上游改过一次打包方式：
+#   4.1.x 及更早 —— WebUI 代码在 mineru 包内（mineru.kit.gradio），gradio 是核心依赖；
+#   4.5.x 起   —— 拆成 mineru-webui==<同版本>，只在 `mineru[webui]` extra 里，
+#                 核心包的依赖里已经没有 gradio，且要求 gradio>=6.32,<7。
+# 只装 `mineru==X`（不给 extra）时，菜单 [1] 会报
+#   请运行 pip install "mineru[webui]==X" 安装 WebUI。
+# 判断依据取上游元数据的 Provides-Extra，不记版本号 —— 上游再改一次也不会失效。
+def webui_is_extra() -> bool:
+    """上游是否把 WebUI 拆成了独立分发包。"""
+    try:
+        extras = importlib.metadata.metadata("mineru").get_all("Provides-Extra") or ()
+    except Exception:  # noqa: BLE001
+        return False
+    return "webui" in [str(e).strip().lower() for e in extras]
+
+
+def webui_install_spec() -> str:
+    """把 WebUI 装齐要用的 pip 规格（带 extra）。"""
+    return f"mineru[webui]=={mineru_version() or MINERU_VERSION}"
+
+
+def _gradio_requirement() -> str | None:
+    """mineru-webui 元数据里对 gradio 的版本约束（形如 ``<7,>=6.32``）。"""
+    try:
+        reqs = importlib.metadata.requires("mineru-webui") or ()
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        from packaging.requirements import Requirement
+    except Exception:  # noqa: BLE001
+        return None
+    for raw in reqs:
+        try:
+            req = Requirement(raw)
+        except Exception:  # noqa: BLE001
+            continue
+        if req.name.lower() != "gradio":
+            continue
+        if req.marker is not None:
+            try:
+                if not req.marker.evaluate():
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+        return str(req.specifier) or None
+    return None
+
+
+def webui_problems() -> list[str]:
+    """WebUI 跑不起来的原因清单；空列表 = 可用。老布局（WebUI 在核心包里）直接返回空。"""
+    if not webui_is_extra():
+        return []
+    problems: list[str] = []
+    core = mineru_version()
+    try:
+        webui_ver = importlib.metadata.version("mineru-webui")
+    except Exception:  # noqa: BLE001
+        webui_ver = None
+    if webui_ver is None or importlib.util.find_spec("mineru_webui") is None:
+        problems.append(f'未安装 mineru-webui（补装：pip install "{webui_install_spec()}"）')
+        return problems
+    if core and webui_ver != core:
+        problems.append(f"mineru-webui {webui_ver} 与 mineru {core} 版本不一致")
+    try:
+        gradio_ver = importlib.metadata.version("gradio")
+    except Exception:  # noqa: BLE001
+        problems.append("未安装 gradio")
+        return problems
+    if not gradio_ver:
+        # 升级 gradio 时 pip 偶尔留下一个空的旧 dist-info，导致读不到版本号；
+        # 上游那行 `version("gradio") not in SpecifierSet(...)` 会因此报错。
+        problems.append("gradio 安装不完整（读不到版本号）")
+        return problems
+    spec = _gradio_requirement()
+    if spec:
+        try:
+            from packaging.specifiers import SpecifierSet
+
+            if not SpecifierSet(spec).contains(gradio_ver, prereleases=True):
+                problems.append(f"gradio {gradio_ver} 不满足 mineru-webui 要求的 {spec}")
+        except Exception:  # noqa: BLE001
+            pass
+    return problems
+
+
+def deps_problems() -> list[str]:
+    """依赖层的全部问题（核心模块 + WebUI 扩展），空列表 = 齐了。"""
+    problems = [f"缺少 {label}（{mod}）" for mod, label in missing_modules()]
+    problems += [f"WebUI 扩展：{p}" for p in webui_problems()]
+    return problems
 
 
 # --------------------------------------------------------------------------
@@ -269,6 +364,8 @@ def status_line() -> str:
     missing = missing_modules()
     if missing:
         bits.append(f"缺依赖 {len(missing)} 个（{missing[0][0]} 等）")
+    if webui_problems():
+        bits.append("缺网页界面扩展（mineru-webui）")
     small, vlm = models_ready()
     if not small:
         bits.append("缺 ONNX 小模型")

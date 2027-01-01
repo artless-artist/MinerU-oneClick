@@ -110,7 +110,7 @@ runtime\python\python.exe app\cli.py mineru-kit parse 文档.pdf -o output --tie
 
 在菜单里选 **`[6] 升级 MinerU`**：它会列出可安装的版本 → 确认后走国内镜像升级 → 自动做三件收尾：
 
-1. **冒烟测试**：把 7 个命令入口逐个 import 一遍，撞出「新版改了模块结构」这类 pip 查不出的问题；
+1. **冒烟测试**：把 7 个命令入口逐个 import 一遍，并检查网页界面扩展（4.5 起是独立包 `mineru-webui`）是否齐备 —— 撞出「新版改了模块结构 / 拆包」这类 pip 查不出的问题；
 2. **同步自写层**：改掉 `app\pkg_info.py` 里的 `MINERU_VERSION`，并按当前环境重新生成 `requirements.lock.txt`；
 3. **校验模型清单**：问新版「你期望哪些模型仓库和权重文件」，和本包登记的清单比对，变了会告诉你。
 
@@ -121,8 +121,12 @@ runtime\python\python.exe app\cli.py mineru-kit parse 文档.pdf -o output --tie
 手动升级（等价做法）：
 
 ```bat
-runtime\python\python.exe -m pip install --upgrade mineru -i https://mirrors.aliyun.com/pypi/simple
+runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mirrors.aliyun.com/pypi/simple
 ```
+
+> **4.5 起 WebUI 拆成了独立分发包**：`mineru-webui` 只挂在 `mineru[webui]` extra 上，核心包不再依赖 gradio。
+> 只装 `mineru==X` 的话，菜单 `[1]` 启动会报「请运行 pip install "mineru[webui]==X" 安装 WebUI」。
+> 菜单 `[6]` 和 `[5]` 现已统一带 `[webui]` 安装，自检 `[4]` 也会把 `mineru-webui` 单列一行。
 
 > 镜像换成 `https://pypi.tuna.tsinghua.edu.cn/simple` 也行，但清华源偶尔对 mineru 的 wheel 文件返回 403，遇到就换阿里云。
 

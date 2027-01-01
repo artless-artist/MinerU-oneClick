@@ -15,6 +15,8 @@
 /data/models/
 /data/hf-cache/
 /data/ms-cache/
+/data/cache/
+/data/config.yaml
 
 # --- 运行期产物：日志 / 临时文件 / WebUI 缓存 / 隔离的 AppData ---------------
 #     这些目录由 app/env_setup.py 的 ensure_dirs() 在启动时自动重建，

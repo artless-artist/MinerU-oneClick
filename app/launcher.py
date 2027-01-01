@@ -30,7 +30,6 @@ from pkg_info import (
     dir_size,
     human,
     missing_files,
-    missing_modules,
     models_ready,
     models_ready_for,
 )
@@ -146,7 +145,7 @@ def banner() -> None:
     status_small = "就绪" if small else "缺失"
     status_vlm = "就绪" if vlm else "缺失"
     total = dir_size(MODELS_DIR)
-    deps_bad = len(missing_modules())
+    deps_bad = len(pkg_info.deps_problems())
     deps_state = "就绪" if deps_bad == 0 else f"缺失 {deps_bad} 项"
     print(f"  Python 依赖 : {deps_state}")
     print(f"  模型状态 : 小模型 {status_small} / 版面 VLM {status_vlm}   (共 {human(total)})")
@@ -232,7 +231,7 @@ def resolve_tier(tier: str, *, where: str) -> str:
         tier = "basic"
         pkg_info.write_tier_choice(tier)
 
-    if missing_modules() or not models_ready_for(tier):
+    if not pkg_info.deps_ready() or not models_ready_for(tier):
         print()
         print(f"  所选档位（{tier}）组件还没齐，先补齐再继续。")
         if not bootstrap.ensure_ready(tier=tier, argv=["--tier", tier], ask_if_missing=False):
@@ -266,7 +265,7 @@ def action_webui() -> None:
     # 不再询问档位：界面里本来就有档位选择器，这里只决定「本机能跑到哪一档」。
     full = webui_full_tiers()
     tier = "standard" if full else "basic"   # 补齐时用的档位（自写层的叫法）
-    if missing_modules() or not models_ready_for(tier):
+    if not pkg_info.deps_ready() or not models_ready_for(tier):
         print()
         print(f"  补齐 {tier} 档所需组件…")
         if not bootstrap.ensure_ready(tier=tier, argv=["--tier", tier], ask_if_missing=False):
@@ -422,6 +421,14 @@ def action_selfcheck() -> None:
         except Exception as exc:  # noqa: BLE001
             state = f"失败 ({type(exc).__name__}: {exc})"
         print(f"      {label:<18} {mod:<18} {state}")
+    # 4.5 起 WebUI 是独立分发包（mineru[webui]），不在上面的核心模块里：
+    # 只装 mineru==X 时 gradio 这一行仍是 OK，但菜单 [1] 启动会报缺 mineru-webui。
+    if pkg_info.webui_is_extra():
+        webui_issues = pkg_info.webui_problems()
+        webui_state = "OK" if not webui_issues else "失败"
+        print(f"      {'网页界面扩展':<18} {'mineru-webui':<18} {webui_state}")
+        for issue in webui_issues:
+            print(f"          -> {issue}")
 
     small, vlm = models_ready()
     print("[4] 模型          :")
@@ -506,10 +513,12 @@ def action_download_models() -> None:
     tier = ask_tier(default=remembered_tier())
     pkg_info.write_tier_choice(tier)
 
-    missing = missing_modules()
-    if missing:
+    dep_issues = pkg_info.deps_problems()
+    if dep_issues:
         print()
-        print(f"  缺少 {len(missing)} 个依赖：{', '.join(m for m, _ in missing)}")
+        print("  依赖尚不完整：")
+        for issue in dep_issues:
+            print("      " + issue)
         if not bootstrap.install_deps():
             print("\n  [失败] 依赖未装全，请检查网络后重试。")
             pause()
@@ -542,7 +551,7 @@ def action_upgrade() -> None:
     latest, versions = bootstrap.available_versions()
     if latest is None:
         print("  [失败] 查不到版本列表（多半是网络问题）。稍后可重试，或手动执行：")
-        print(f'      "{PYTHON_EXE}" -m pip install --upgrade mineru==<版本>')
+        print(f'      "{PYTHON_EXE}" -m pip install --upgrade "mineru[webui]==<版本>"')
         print("      -i https://mirrors.aliyun.com/pypi/simple")
         pause()
         return
@@ -599,7 +608,7 @@ def action_upgrade() -> None:
         print()
         print("  [警告] 冒烟测试未通过 —— 新版可能改了模块结构，或依赖没装全。")
         print("         回退办法：菜单 [6] 里再装回旧版本，或执行")
-        print(f'                   "{PYTHON_EXE}" -m pip install mineru=={current}')
+        print(f'                   "{PYTHON_EXE}" -m pip install "mineru[webui]=={current}"')
         if current not in ("(读不到)", "(未安装)") and ask(
             f"         现在就自动回退到 {current}？(y/N)：", "n"
         ).lower() in ("y", "yes"):
