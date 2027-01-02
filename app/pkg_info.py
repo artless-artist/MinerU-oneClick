@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -19,10 +20,22 @@ from env_setup import MODELS_DIR, PYTHON_DIR, ROOT
 # --------------------------------------------------------------------------
 # 模型资产
 # --------------------------------------------------------------------------
-SMALL_MODEL_DIR = MODELS_DIR / "MinerU-4_models_onnx"
-VLM_MODEL_DIR = MODELS_DIR / "MinerU2.5-Pro-2605-1.2B-GGUF"
+# 上游的模型仓库名与权重文件名会跟着版本变：4.5 把小模型目录从 MinerU-4_models_onnx
+# 换成 MinerU-4.5_models_onnx，版面模型从 PP-DocLayoutV2 换成 V4，还多了
+# Table/LynxTSR/*、MFR/pp_formulanet_plus_m_lite/*。自写层以前把清单抄死在这里，
+# 结果上游一升级，首启下载明明成功、照样被判成「模型未能下载完整」。
+#
+# 现在改为运行时现读上游自己的两处记录，口径与上游 verify_model_repo 一致
+# （文件在 + 字节数相符）：
+#   * 小模型（4.5+ 起随包发布清单）：<mineru 包>/model/data/<仓库名>.json，
+#     逐项给出「相对路径 + 字节数」，文件落在 data/models/<仓库名>/ 下；
+#   * 整仓下载的仓库（如版面 VLM GGUF）：下载完成后仓库根目录的 .mineru_complete，
+#     新版为 JSON {"version":1,"files":{相对路径: 字节数}}。
+# 两处都读不到时（4.1.x 及更早没有这些清单）才退回下面这份旧常量。
+LEGACY_SMALL_MODEL_NAME = "MinerU-4_models_onnx"
+LEGACY_VLM_MODEL_NAME = "MinerU2.5-Pro-2605-1.2B-GGUF"
 
-SMALL_MODEL_FILES = (
+LEGACY_SMALL_MODEL_FILES = (
     "Layout/PP-DocLayoutV2/inference.onnx",
     "MFR/pp_formulanet_plus_m/PP-FormulaNet_plus-M.onnx",
     "OCR/paddleocr/ch_PP-OCRv6_tiny_det_infer.onnx",
@@ -32,10 +45,11 @@ SMALL_MODEL_FILES = (
     "Table/unet.onnx",
     "Table/PP-LCNet_x1_0_table_cls.onnx",
 )
-VLM_MODEL_FILES = (
+LEGACY_VLM_MODEL_FILES = (
     "MinerU2.5-Pro-2605-1.2B-Q8_0.gguf",
     "mmproj-MinerU2.5-Pro-2605-1.2B-Q8_0.gguf",
 )
+COMPLETE_MARKER = ".mineru_complete"
 
 # --------------------------------------------------------------------------
 # Python 依赖资产
@@ -85,15 +99,128 @@ def missing_files(base: Path, names: tuple[str, ...]) -> list[str]:
     return [n for n in names if not (base / n).is_file()]
 
 
+def _file_matches(path: Path, size: int) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size == size
+    except OSError:
+        return False
+
+
+def _missing_in_manifest(base: Path, files: dict[str, int]) -> list[str]:
+    return [name for name, size in files.items() if not _file_matches(base / name, size)]
+
+
+def _mineru_model_data_dir() -> Path | None:
+    """已安装 mineru 包里随包发布的模型清单目录（<mineru>/model/data）。"""
+    try:
+        spec = importlib.util.find_spec("mineru")
+    except (ImportError, ValueError):
+        return None
+    origin = getattr(spec, "origin", None)
+    if not origin:
+        return None
+    data_dir = Path(origin).parent / "model" / "data"
+    return data_dir if data_dir.is_dir() else None
+
+
+def release_manifest() -> tuple[str, dict[str, int]] | None:
+    """小模型的随包发布清单 -> (仓库名, {相对路径: 字节数})；老版本没有则 None。"""
+    data_dir = _mineru_model_data_dir()
+    if data_dir is None:
+        return None
+    for path in sorted(data_dir.glob("*_onnx.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        entries = payload.get("files") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            continue
+        files = {
+            item["path"]: item["size"]
+            for item in entries
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and isinstance(item.get("size"), int)
+        }
+        if files:
+            return path.stem, files
+    return None
+
+
+def _marker_files(directory: Path) -> dict[str, int] | None:
+    """读仓库根 .mineru_complete 记录的文件清单（新版 JSON）；读不到返回 None。"""
+    try:
+        payload = json.loads((directory / COMPLETE_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    files = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(files, dict) or not files:
+        return None
+    return {str(name): size for name, size in files.items() if isinstance(size, int)}
+
+
+def _legacy_marker(directory: Path) -> bool:
+    """4.1.x 留下的旧完成标记：零字节普通文件。"""
+    marker = directory / COMPLETE_MARKER
+    try:
+        return marker.is_file() and marker.stat().st_size == 0
+    except OSError:
+        return False
+
+
+def small_model_state() -> tuple[bool, Path, list[str]]:
+    """小模型（ONNX）：(就绪?, 目录, 缺少项)。
+
+    优先按上游随包的发布清单判（4.5+）；读不到清单（4.1.x 及更早）才退回旧常量。
+    """
+    manifest = release_manifest()
+    if manifest is not None:
+        repo_name, files = manifest
+        base = MODELS_DIR / repo_name
+        missing = _missing_in_manifest(base, files)
+        return not missing, base, missing
+    legacy = MODELS_DIR / LEGACY_SMALL_MODEL_NAME
+    missing = missing_files(legacy, LEGACY_SMALL_MODEL_FILES)
+    return (legacy.is_dir() and not missing), legacy, missing
+
+
+def vlm_model_state() -> tuple[bool, Path, list[str]]:
+    """整仓下载的模型（当前是版面 VLM GGUF）：(就绪?, 目录, 缺少项)。
+
+    不看死目录名：在 data/models/ 里找带完成标记的仓库目录，按标记记录的文件清单
+    逐个核对（文件在且字节数一致）。4.1.x 的零字节旧标记仍按旧文件名兼容。
+    """
+    candidates: list[Path] = []
+    if MODELS_DIR.is_dir():
+        try:
+            candidates = sorted(
+                p for p in MODELS_DIR.iterdir() if p.is_dir() and (p / COMPLETE_MARKER).is_file()
+            )
+        except OSError:
+            candidates = []
+
+    best: tuple[Path, list[str]] | None = None
+    for directory in candidates:
+        files = _marker_files(directory)
+        if files is not None:
+            missing = _missing_in_manifest(directory, files)
+        elif _legacy_marker(directory):
+            missing = missing_files(directory, LEGACY_VLM_MODEL_FILES)
+        else:
+            missing = [f"{COMPLETE_MARKER}（完成标记损坏，读不出文件清单）"]
+        if not missing:
+            return True, directory, []
+        if best is None or len(missing) < len(best[1]):
+            best = (directory, missing)
+    if best is not None:
+        return False, best[0], best[1]
+    return False, MODELS_DIR / LEGACY_VLM_MODEL_NAME, list(LEGACY_VLM_MODEL_FILES)
+
+
 def models_ready() -> tuple[bool, bool]:
     """返回 (小模型就绪, 版面 VLM 就绪)。"""
-    small = SMALL_MODEL_DIR.is_dir() and not missing_files(SMALL_MODEL_DIR, SMALL_MODEL_FILES)
-    vlm = (
-        VLM_MODEL_DIR.is_dir()
-        and not missing_files(VLM_MODEL_DIR, VLM_MODEL_FILES)
-        and (VLM_MODEL_DIR / ".mineru_complete").is_file()
-    )
-    return small, vlm
+    return small_model_state()[0], vlm_model_state()[0]
 
 
 def models_ready_for(tier: str) -> bool:
@@ -273,6 +400,51 @@ def deps_problems() -> list[str]:
     problems = [f"缺少 {label}（{mod}）" for mod, label in missing_modules()]
     problems += [f"WebUI 扩展：{p}" for p in webui_problems()]
     return problems
+
+
+# --------------------------------------------------------------------------
+# 输入格式：哪些文档只能走 flash 档
+# --------------------------------------------------------------------------
+# 上游把输入分成两类：
+#   * PDF / 图片 —— 可调档（flash / basic / standard / advanced 都行）；
+#   * 原生文档（Office、WPS、iWork、RTF、ODF、EPUB、OFD、HTML、MHTML、CSV、TeX）——
+#     本地固定走 flash 档。单文件解析时若还显式传 --tier basic 之类，上游直接报
+#     `Tier 'basic' is only supported for PDF and image files; 'docx' files use tier 'flash'.`
+# 所以解析向导要先认出这类输入：是它就不要再问档位，也不要传 --tier。
+# 清单不写死：跑的时候问上游 mineru.filetypes（4.5.8 叫 FLASH_ONLY_PARSE_EXTENSIONS），
+# 探不到（模块改结构 / 还没装好）才退回下面这份常量。
+FLASH_ONLY_SUFFIXES_FALLBACK = frozenset({
+    ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".rtf",
+    ".odt", ".ods", ".odp", ".wps", ".et", ".dps",
+    ".pages", ".numbers", ".key", ".tex", ".latex",
+    ".epub", ".ofd", ".html", ".htm", ".shtml", ".mhtml", ".mht", ".csv", ".tsv",
+})
+IWORK_SUFFIXES: tuple[str, ...] = (".pages", ".numbers", ".key")
+
+
+def flash_only_suffixes() -> frozenset[str]:
+    """「只能走 flash 档」的输入扩展名集合（带点、小写）。"""
+    try:
+        from mineru.filetypes import FLASH_ONLY_PARSE_EXTENSIONS
+
+        found = frozenset(f".{str(ext).lower().lstrip('.')}" for ext in FLASH_ONLY_PARSE_EXTENSIONS)
+        if found:
+            return found
+    except Exception:  # noqa: BLE001
+        pass
+    return FLASH_ONLY_SUFFIXES_FALLBACK
+
+
+def is_native_document(path: Path) -> bool:
+    """这个输入是不是「原生文档」（只能走 flash 档、不能显式传质量档）。
+
+    目录按批量处理（目录里的原生文档由上游自己切 flash），不算；但 iWork 单文件
+    （.pages / .numbers / .key）在磁盘上是目录包，要按文件看。
+    """
+    suffix = path.suffix.lower()
+    if suffix not in flash_only_suffixes():
+        return False
+    return path.is_file() or suffix in IWORK_SUFFIXES
 
 
 # --------------------------------------------------------------------------

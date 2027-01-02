@@ -23,15 +23,12 @@ from env_setup import DATA_DIR, MODELS_DIR, OUTPUT_DIR, PYTHON_EXE, ROOT
 from pkg_info import (
     LLAMA_SERVER,
     REQUIRED_MODULES,
-    SMALL_MODEL_DIR,
-    SMALL_MODEL_FILES,
-    VLM_MODEL_DIR,
-    VLM_MODEL_FILES,
     dir_size,
     human,
-    missing_files,
     models_ready,
     models_ready_for,
+    small_model_state,
+    vlm_model_state,
 )
 
 LINE = "=" * 66
@@ -314,8 +311,10 @@ def action_webui() -> None:
 # --------------------------------------------------------------------------
 def action_parse(argv: list[str] | None = None) -> None:
     print()
-    print("  支持格式：PDF、png/jpg 等图片、doc/docx、ppt/pptx、xls/xlsx、")
-    print("            epub、ofd、html、csv、rtf、odt/ods/odp、mhtml")
+    print("  支持格式：PDF、png/jpg 等图片；Word/PPT/Excel、WPS、")
+    print("            Pages/Numbers/Keynote、RTF、ODT/ODS/ODP、EPUB、")
+    print("            OFD、HTML、MHTML、CSV、TeX 源码")
+    print("  非 PDF/图片的文档按 flash 档解析（快、不占显存），不用选档位。")
     print("  可以直接把文件从资源管理器拖进本窗口，或粘贴完整路径；")
     print("  多个文件/整个文件夹用空格分隔。")
     print()
@@ -343,17 +342,39 @@ def action_parse(argv: list[str] | None = None) -> None:
         pause()
         return
 
+    natives = [p for p in inputs if pkg_info.is_native_document(p)]
+    native_only = len(natives) == len(inputs)
+
     print()
-    tier = ask_tier(default=remembered_tier())
-    pkg_info.write_tier_choice(tier)
-    tier = resolve_tier(tier, where="本向导")
+    tier: str | None = None
+    if native_only:
+        # 上游规定：原生文档固定走 flash；单文件若显式传 --tier basic 之类会被直接拒绝
+        print("  原生文档（Word/PPT/Excel/WPS/iWork/EPUB 等）：固定按 flash 档解析，")
+        print("  不需要选档位（单文件若显式传 --tier 会被上游拒绝）。")
+        if not pkg_info.deps_ready() or not models_ready_for("basic"):
+            print()
+            print("  解析组件还没齐，先补齐再继续（flash 只需小模型与依赖）。")
+            if not bootstrap.ensure_ready(tier="basic", argv=["--tier", "basic"], ask_if_missing=False):
+                print()
+                print("  [失败] 组件未能补齐，请检查网络后重试；")
+                print("         或改用菜单 [5] 手动补齐。")
+                pause()
+                return
+    else:
+        tier = ask_tier(default=remembered_tier())
+        pkg_info.write_tier_choice(tier)
+        tier = resolve_tier(tier, where="本向导")
+        if natives:
+            print()
+            print("  提示：其中的原生文档（Word/PPT 等）会自动按 flash 档解析，")
+            print("        所选档位只作用于 PDF / 图片。")
 
     print()
     print("  输出格式：")
     print("    [1] markdown     单文件 .md。图片以 base64 内联在正文里（默认）")
     print("                     体积大，适合只取文字、或整篇丢给 AI 读")
     print("    [2] zip          推荐。得到 markdown.md + images/ 图片文件，")
-    print("                     正文用 images/xxx.jpg 相对路径引用，便于存档")
+    print("                     正文用 images/xxx.webp 相对路径引用，便于存档")
     print("    [3] middle_json  结构化 JSON，不含图片，适合二次开发")
     # 序号与名称都接受，避免习惯直接敲 markdown / zip 的人被静默改成默认值
     fmt_raw = ask("  请选择 [1/2/3]（回车=1）：", "1")
@@ -361,10 +382,12 @@ def action_parse(argv: list[str] | None = None) -> None:
     if fmt not in ("markdown", "middle_json", "zip"):
         fmt = "markdown"
 
-    args = ["mineru-kit", "parse", *[str(p) for p in inputs], "-o", str(OUTPUT_DIR), "--tier", tier, "-f", fmt]
+    tier_args = ["--tier", tier] if tier else []
+    args = ["mineru-kit", "parse", *[str(p) for p in inputs], "-o", str(OUTPUT_DIR), *tier_args, "-f", fmt]
     print()
     print(f"  输出目录：{OUTPUT_DIR}")
-    print(f"  执行：mineru-kit parse ... --tier {tier} -f {fmt}")
+    tier_note = f" --tier {tier}" if tier else ""
+    print(f"  执行：mineru-kit parse ...{tier_note} -f {fmt}")
     code = run_mineru(args)
     if code == 0:
         print()
@@ -430,16 +453,21 @@ def action_selfcheck() -> None:
         for issue in webui_issues:
             print(f"          -> {issue}")
 
-    small, vlm = models_ready()
     print("[4] 模型          :")
-    print(f"      小模型 (basic 档)  : {'就绪' if small else '缺失'}  {SMALL_MODEL_DIR}")
-    for name in missing_files(SMALL_MODEL_DIR, SMALL_MODEL_FILES):
-        print(f"          缺少 {name}")
-    print(f"      版面 VLM (standard): {'就绪' if vlm else '缺失'}  {VLM_MODEL_DIR}")
-    for name in missing_files(VLM_MODEL_DIR, VLM_MODEL_FILES):
-        print(f"          缺少 {name}")
-    if VLM_MODEL_DIR.is_dir() and not (VLM_MODEL_DIR / ".mineru_complete").is_file():
-        print("          缺少 .mineru_complete 标记（会被判定为未就绪）")
+    for label, (ok, base, lack) in (
+        ("小模型 (basic 档)  ", small_model_state()),
+        ("版面 VLM (standard)", vlm_model_state()),
+    ):
+        print(f"      {label}: {'就绪' if ok else '缺失'}  {base}")
+        if ok:
+            continue
+        if not base.is_dir():
+            print("          尚未下载（菜单 [5] 可下载）")
+            continue
+        for name in lack[:5]:
+            print(f"          缺少 {name}")
+        if len(lack) > 5:
+            print(f"          … 共缺 {len(lack)} 项")
     print(f"      模型总体积        : {human(dir_size(MODELS_DIR))}")
 
     print("[5] 路径隔离      :")
@@ -629,9 +657,8 @@ def action_upgrade() -> None:
         print("      " + note)
     if not same:
         print()
-        print("  [注意] 新版换了模型，想用满全部档位得重下对应的那部分：")
-        print("         菜单 [5] 选 standard 会自动补下；若清单本身也过期，")
-        print("         需要更新 pkg_info.py 里的模型清单（来找我改）。")
+        print("  [注意] 新版需要的模型还没下全，或旧版目录已不适用。")
+        print("         菜单 [5] 选 standard 会自动补齐；旧目录确认不用后可手动删除。")
 
     print()
     print(LINE)

@@ -51,7 +51,7 @@ MinerU/
 ├─ README.md                 # 本文件
 ├─ LICENSE-MinerU.md         # MinerU 官方许可证（再分发请保留）
 ├─ .gitignore               # 分发用忽略规则，避免模型文件入库
-├─ requirements.lock.txt     # 112 个依赖的版本锁定表，供首启精确复现
+├─ requirements.lock.txt     # 124 个依赖的版本锁定表，供首启精确复现
 │
 ├─ app/                      # 启动器与自检（纯 Python，可读可改）
 │  ├─ launcher.py            #   交互菜单、横幅、自检 [4]、补齐 [5]、升级 [6]
@@ -106,13 +106,13 @@ runtime\python\python.exe app\cli.py mineru-kit parse 文档.pdf -o output --tie
 
 ## 升级 MinerU
 
-上游发了新版本，**不用重新下载整个整合包** ，原本下载好的模型（约 3 GB）、`output` 里的结果以及档位设置都不受影响，只换程序部分（注意，有时上游产生的更新会影响整合包的运行，可以告知我进行修改，或者找 AI 自行修复）。
+上游发了新版本，**不用重新下载整个整合包** ，`output` 里的结果以及档位设置都不受影响，只换程序部分；模型多数时候能继续用，若上游换了模型仓库（4.5 就换过），菜单 `[4]` 会显示缺失，按 `[5]` 补下即可（注意，有时上游产生的更新会影响整合包的运行，可以告知我进行修改，或者找 AI 自行修复）。
 
 在菜单里选 **`[6] 升级 MinerU`**：它会列出可安装的版本，在确认后走国内镜像升级，并自动做三件收尾：
 
 1. **冒烟测试**：把 7 个命令入口逐个 import 一遍，并检查网页界面扩展（4.5 起是独立包 `mineru-webui`）是否齐备 —— 撞出「新版改了模块结构 / 拆包」这类 pip 查不出的问题；
 2. **同步自写层**：改掉 `app\pkg_info.py` 里的 `MINERU_VERSION`，并按当前环境重新生成 `requirements.lock.txt`；
-3. **校验模型清单**：问新版期望哪些模型仓库和权重文件，和本包登记的清单比对，变了会告诉你。
+3. **核对模型**：问新版期望哪些模型仓库，再查本机模型是否齐备；缺了就提示用菜单 `[5]` 补下（模型清单运行时直接读上游随包清单，上游改名或换权重不用再改自写层）。
 
 升级后横幅与**窗口标题栏**都会自动显示新版本号（运行时读已安装包的 `dist-info`，不依赖任何文件被改写）。
 
@@ -128,6 +128,11 @@ runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mi
 > **4.5 起 WebUI 拆成了独立分发包**：`mineru-webui` 只挂在 `mineru[webui]` extra 上，核心包不再依赖 gradio。
 > 只装 `mineru==X` 的话，菜单 `[1]` 启动会报「请运行 pip install "mineru[webui]==X" 安装 WebUI」。
 > 菜单 `[6]` 和 `[5]` 现已统一带 `[webui]` 安装，自检 `[4]` 也会把 `mineru-webui` 单列一行。
+
+> **4.5 起模型仓库也换过**：小模型目录从 `MinerU-4_models_onnx` 改成 `MinerU-4.5_models_onnx`，
+> 权重从 `PP-DocLayoutV2` 换成 `V4` 等，体积也从约 0.9 GB 降到约 0.4 GB。
+> 此前自写层把旧清单写死，首启下载完成后仍会误报「模型未能下载完整」；现在模型就绪判定改为
+> 运行时读上游随包清单，旧版遗留目录会在升级时提示可删。
 
 > 镜像换成 `https://pypi.tuna.tsinghua.edu.cn/simple` 也行，但清华源偶尔对 mineru 的 wheel 文件返回 403，遇到就换阿里云。
 
@@ -148,7 +153,7 @@ runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mi
 ## 在 AI Agent 中使用（可选）
 
 如果希望完全由AI代劳，本包自带一个**已适配便携版的 Agent Skill**，放在  
-`skills\mineru-portable\SKILL.md`。直接告诉AI去安装 `skills\mineru-portable` 的 skills 并告知 MinerU 的文件路径即可，装好之后，直接对 Agent 说“帮我读一下这份 PDF 讲了什么”，它就自己调包内命令、把结果读出来回答你。
+`skills\mineru-portable\SKILL.md`。让 AI 安装 `skills\mineru-portable`：安装时它会问一次整合包所在路径（若直接从包内安装会自动识别并请你确认），把路径写进 skill 再复制到 skills 目录。装好之后，直接对 Agent 说“帮我读一下这份 PDF 讲了什么”，它就自己调包内命令、把结果读出来回答你，不会再问整合包在哪。
 
 这个 skill 是 MinerU 官方 skill 的便携适配版，主要差异：
 
@@ -162,7 +167,7 @@ runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mi
 
 ## 如何自己构建
 
-1. 从 [PyPI](https://pypi.org/project/mineru/) 或 [官方仓库](https://github.com/opendatalab/MinerU) 取 `mineru-4.0.10-py3-none-any.whl`
+1. 从 [PyPI](https://pypi.org/project/mineru/) 或 [官方仓库](https://github.com/opendatalab/MinerU) 取 `mineru-4.5.8-py3-none-any.whl`
 2. 用 `scripts\bootstrap_python.ps1` 下载便携 CPython 3.12.15
 3. `runtime\python\python.exe -m pip install -r requirements.lock.txt`（国内先加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`）
 4. `runtime\python\python.exe app\bootstrap.py --tier standard` 预下模型
@@ -177,6 +182,6 @@ runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mi
   - **署名义务**：若基于 MinerU 向第三方提供在线服务，必须在界面或公开文档显著位置标明使用了 MinerU。
 - **便携 CPython** 由 [astral-sh/python-build-standalone](https://github.com/astral-sh/python-build-standalone) 提供，遵循 PSF Python 许可证。
 - **模型权重**来自 ModelScope：
-  - `OpenDataLab/MinerU-4_models_onnx`（ONNX：版面/OCR/公式/表格）
+  - `OpenDataLab/MinerU-4.5_models_onnx`（ONNX 小模型：版面/OCR/公式/表格）
   - `jinzhenj/MinerU2.5-Pro-2605-1.2B-GGUF`（版面 VLM，GGUF）
 - 本整合包（`app/` + `scripts/`）不修改 MinerU 任何源码。

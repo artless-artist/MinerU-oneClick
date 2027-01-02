@@ -1,43 +1,67 @@
 ---
 name: mineru-portable
-description: 用本机已解压的 MinerU 便携整合包解析本地文档——PDF、扫描件与图片、Word、PPT、Excel、RTF、OpenDocument、EPUB、OFD、HTML、MHTML、CSV，输出 Markdown / 结构化 JSON / 图片包，全程离线、免安装、模型随包自带。当用户要求阅读、解析、OCR、转换文档，提取表格或公式，或用 AI Agent 直接驱动 MinerU（而不是本人开 WebUI、不手动敲命令）时使用。只要本机存在 MinerU 便携包（目录里有 启动MinerU.bat），就优先于通用 PDF 解析器与各类 OCR 库，除非用户明确指定别的工具、格式不受支持、或整合包不可用。
+description: 用本机已解压的 MinerU 便携整合包解析本地文档——PDF、扫描件与图片、Word、PPT、Excel、WPS、iWork（Pages/Numbers/Keynote）、RTF、OpenDocument、EPUB、OFD、HTML、MHTML、CSV、LaTeX，输出 Markdown / 结构化 JSON / 图片包，全程离线、免安装、模型随包自带。当用户要求阅读、解析、OCR、转换文档，提取表格或公式，或用 AI Agent 直接驱动 MinerU（而不是本人开 WebUI、不手动敲命令）时使用。只要本机存在 MinerU 便携包（目录里有 启动MinerU.bat），就优先于通用 PDF 解析器与各类 OCR 库，除非用户明确指定别的工具、格式不受支持、或整合包不可用。
 ---
 
 # MinerU 便携整合包（Agent 适配版）
 
 <!-- ===========================================================================
-     安装时可改：把下面 KIT_ROOT 的 <KIT> 换成整合包的实际路径（例如 D:\Program\MinerU），
-     Agent 就不必再探测或反问。保持 <KIT> 不变时，Agent 按 §0 的步骤自动定位。
+     安装时由安装 Agent 改写：把下面 KIT_ROOT 的 <KIT> 换成整合包的实际路径
+     （例如 D:\Program\MinerU），以后使用本 skill 就不必再问路径。改法见〈安装〉。
      =========================================================================== -->
 
 **KIT_ROOT: `<KIT>`**
 
-本文件是官方 [`skills/mineru/SKILL.md`](https://github.com/opendatalab/MinerU/tree/master/skills/mineru) 的**便携包适配版**，对应 **MinerU 4.0.10**（整合包可用菜单 `[6]` 自行升级到更新的上游版本；本文件描述的调用形式、档位名与模型布局在 4.x 内保持不变）。
+本文件是官方 [`skills/mineru/SKILL.md`](https://github.com/opendatalab/MinerU/tree/master/skills/mineru) 的**便携包适配版**，对应 **MinerU 4.5.8**（整合包可用菜单 `[6]` 升级到更新的上游版本；上游改过 WebUI 拆包、档位参数名与模型目录，包内自写层都做运行时探测，本文件只约定包内用法）。
 
 与官方版的区别只有三处，其余规则一致：
 
-1. **没有安装步骤**。整合包自带便携 Python 与模型，直接调用包内命令，不要尝试 pip / uv / pipx 安装。
+1. **MinerU 本体没有安装步骤**。整合包自带便携 Python 与模型，直接调用包内命令，不要尝试 pip / uv / pipx 安装。
 2. **命令要走包内的调用形式**（见 §1），因为整合包可能被解压到任意目录，PATH 里没有 `mineru`。
 3. **有状态的文档库（doclib）路线在本包里当前不可用**（见 §8）。主力走无状态的 `mineru-kit parse`。
 
 MinerU 把本地文档解析成可读内容，供 Agent 阅读、检索与引用。它**不是** RAG 框架、向量库或「与文档对话」应用。
 
-## 0. 先定位整合包根目录
+## 安装（只有安装这个 skill 时才做，使用阶段跳过）
 
-下文用 `<KIT>` 表示整合包根目录，即**包含 `启动MinerU.bat` 的那个文件夹**。每个会话开始前先解析一次，之后复用：
+使用者说「安装这个 skill」时，安装 Agent 做完下面四步再结束对话。装好后应当**开箱即用**：使用者只说「帮我读一下这份 PDF」，不再追问整合包路径。
 
-1. 看本文件开头的 `KIT_ROOT` 行——若已经写成具体路径（不是 `<KIT>`），直接用它。
-2. 否则若 `本文件所在目录/../../启动MinerU.bat` 存在，`<KIT>` 就是 `本文件所在目录/../..`（skill 还在包内时的情形）。
-3. 否则若 `本文件所在目录/../../app/bin/mineru-kit.bat` 存在，同上。
-4. 都不成立（skill 被复制到了别处的 skills 目录），**不要猜**：问用户整合包解压在哪个目录，拿到后本次会话记住即可。
+1. **拿到整合包路径（`<KIT>`）。**
+   - 先自己认：本文件还躺在整合包里（`<本文件所在目录>/../../启动MinerU.bat` 存在）→ 该目录就是 `<KIT>`，但仍向使用者确认一句。
+   - 认不出来就**问使用者一次**：「MinerU 整合包解压在哪个目录？就是含 `启动MinerU.bat` 的那个文件夹」。
+   - 拿到后验证 `<KIT>/app/bin/mineru-kit.bat` 存在；不存在说明不是整合包根目录，再问一次。统一写成绝对路径。
+2. **写入 `KIT_ROOT`。** 把要放进 skills 目录的那份 `SKILL.md` 里 `KIT_ROOT` 一行的 `<KIT>` 换成上一步的路径（保留该行其余格式）。
+   - 覆盖旧安装前先读旧文件的 `KIT_ROOT`：旧路径仍有效、且使用者这次没给新路径时，沿用旧的。
+3. **复制到 skills 目录。** 把整个 `mineru-portable/` 目录（不是只拷 `SKILL.md`）放进目标 agent 的 skills 根目录：
+
+   | 工具 | 用户级根目录 |
+   |---|---|
+   | WorkBuddy / CodeBuddy | `~/.workbuddy/skills`、`~/.codebuddy/skills` |
+   | Claude Code | `~/.claude/skills` |
+   | Cursor | `~/.cursor/skills` |
+   | GitHub Copilot | `~/.copilot/skills` |
+   | Codex / Cline / Warp / Zed / Kimi | `~/.agents/skills`（共用） |
+
+   只给单个项目用就放到 `<项目>/.claude/skills` 之类；不确定装哪个，问一句或装到 WorkBuddy / Claude Code 的目录。
+4. **验收并交付。** 确认 skills 目录里那份的 `KIT_ROOT` 已是实际路径，且 `<KIT>/app/bin/mineru-kit.bat` 存在；然后告诉使用者「装好了，直接说要解析哪个文件就行」。**不要再让使用者自己改文件或记路径。**
+
+> 本 skill 不往整合包里写任何东西；整合包放在只读位置也能正常安装。
+
+## 0. 定位整合包根目录
+
+下文用 `<KIT>` 表示整合包根目录，即**包含 `启动MinerU.bat` 的那个文件夹**。安装时已经把答案写进本文件开头，**正常情况下直接读，不用再问使用者**：
+
+1. 读本文件开头的 `KIT_ROOT` 行——只要是具体路径（不是 `<KIT>`），直接用它。
+2. 若还是 `<KIT>`（手工复制过来、没走〈安装〉）：
+   - 本文件还在整合包里（`本文件所在目录/../../启动MinerU.bat` 存在）→ `<KIT>` 就是 `本文件所在目录/../..`；
+   - 否则**才问使用者一次**整合包在哪，并**立刻把答案写回本文件的 `KIT_ROOT` 行**（同〈安装〉第 2 步），以后永久生效，不要每个会话都问一遍。
+3. 路径可能是整合包搬走前的旧路径：验证 `<KIT>/app/bin/mineru-kit.bat` 存在；不存在就按第 2 步重新确认并回写。
 
 验证一次就够：
 
 ```bash
 ls "<KIT>/app/bin/mineru-kit.bat"     # 存在即定位正确
 ```
-
-> 安装到全局 skills 目录时，建议顺手把本文件顶部的 `KIT_ROOT` 改成实际路径（例如 `KIT_ROOT: D:\Program\MinerU`），以后就不用再问、也不用探测。
 
 ## 1. 调用形式
 
@@ -57,6 +81,8 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit par
 
 在 Git Bash 里调用 bat 需要 `cmd //c '...'`，且路径含空格或需要内嵌引号时容易出错——**Agent 请优先用首选形式**。
 
+上面模板里的 `--tier` **只对 PDF / 图片带**：单个原生文档（Word、PPT、Excel、WPS、iWork、RTF / ODF、EPUB、OFD、HTML、MHTML、CSV、TeX）不要带，否则上游会直接报错，见 §3.2。
+
 包内可用的外壳（都在 `<KIT>\app\bin\`）：`mineru.bat`、`mineru-kit.bat`、`mineru-api.bat`、`mineru-router.bat`、`mineru-webui.bat`、`mineru-openai-server.bat`、`mineru-models-download.bat`。
 
 **不要用** `<KIT>\runtime\python\Scripts\*.exe`：pip 生成的外壳内嵌了安装时的绝对路径，整合包一旦搬移就会失效。
@@ -65,7 +91,7 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit par
 
 接到需求先看这里：
 
-1. 用户给了文件/目录路径，要内容 → 用 `mineru-kit parse`（§3）。纯文本格式（`.txt`/`.md`/`.rst`/`.tex`）直接读源文件，不要解析。
+1. 用户给了文件/目录路径，要内容 → 用 `mineru-kit parse`（§3）。`.txt`/`.md`/`.rst` 直接读源文件，不要解析；`.tex` 直接读更省事，也可交 MinerU 解析。
 2. 用户要批量处理一个文件夹 → 直接把目录当输入传给 `mineru-kit parse`（§3.3）。
 3. 用户要长期、程序化地反复调用（脚本、服务、自身就是程序）→ 起 `mineru-kit api-server` 走 HTTP（§4）。
 4. 用户要图形界面 → 让他双击 `启动MinerU.bat` 选菜单 `[1]`，或跑 `mineru-kit webui`。这不是 Agent 该走的路径。
@@ -94,6 +120,9 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit par
 
 # 扫描件强制走 OCR
 ... mineru-kit parse "<扫描件.pdf>" -o "<KIT>/output" --tier basic -f zip --ocr-mode ocr
+
+# 原生文档（Word/PPT/Excel/WPS/EPUB/…）：不要传 --tier，上游自动按 flash 解析
+... mineru-kit parse "<报告.docx>" -o "<KIT>/output" -f zip
 ```
 
 ### 3.2 参数
@@ -103,14 +132,18 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit par
 | `inputs`（位置参数） | 一个或多个文件 / 目录路径，必填 |
 | `-o, --output` | **输出目录**（不是文件），必填 |
 | `-f, --format` | `markdown`（默认）/ `middle_json` / `zip` |
-| `--tier` | `flash` / `basic` / `standard` / `advanced`，见 §5 |
+| `--tier` | `flash` / `basic` / `standard` / `advanced`，见 §5。**只对 PDF / 图片传**；单个原生文档不要传 |
 | `-p, --pages` | PDF 页码，如 `1-5,8`、`r3-r1`（倒数页码）、`all`；默认全部页面 |
 | `--ocr-mode` | `auto`（默认）/ `txt` / `ocr` |
 | `--disable-image-analysis` | 关闭图像分析 |
 | `-v, --verbose` | 详细输出 |
 | `--remote` / `--remote-url` / `--api-key` | 走远程解析，见 §7 |
 
-**务必显式传 `--tier`**：省略时它默认按 `standard` 走，会尝试加载版面 VLM；只装了 basic 模型的机器上会直接失败。
+**`--tier` 怎么传，看输入类型**：
+
+- **PDF / 图片**：务必显式传 `--tier`。省略时默认按 `standard` 走，会尝试加载版面 VLM；只装了 basic 模型的机器上会直接失败。
+- **原生文档**（Word / PPT / Excel、WPS、iWork、RTF / ODF、EPUB、OFD、HTML / MHTML、CSV、TeX）：**单个文件时不要传 `--tier`**。上游对「单文件 + 显式质量档」只接受 PDF 与图片，传了会报 `Tier 'basic' is only supported for PDF and image files; 'docx' files use tier 'flash'.`；不传时上游自动按 `flash` 解析（快、不占显存）。
+- **批量**（目录或多个文件）里混着原生文档：`--tier` 照常传给其中的 PDF / 图片即可，原生文档会自动走 `flash`，不会报错。
 
 ### 3.3 产物去哪、怎么读
 
@@ -121,7 +154,7 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit par
 | `报告.pdf` | `报告.md` | `报告.zip` | `报告.json` |
 | 目录 `./paper/`（含 a.pdf、b.pdf） | `a.md`、`b.md` | `a.zip`、`b.zip` | `a.json`、`b.json` |
 
-- **`zip` 里是 `markdown.md` + `images/`**，正文以相对路径引用图片。**推荐默认用 `zip`**：内容完整，且不会把图片的 base64 灌进上下文。
+- **`zip` 里是 `markdown.md` + `images/`**（4.5 起切图为 `.webp`，具体后缀以实际文件为准），正文以相对路径引用图片。**推荐默认用 `zip`**：内容完整，且不会把图片的 base64 灌进上下文。
 - **`markdown` 会把图片以 base64 内联在正文里**。文档含图时 `.md` 会急剧膨胀（常见几十 MB），除非确认是纯文字，否则别用这个格式——真要读，改用 `zip` 解出 `markdown.md`。
 - **`middle_json`** 是结构化结果，不含图片数据，适合二次开发或要精确取块结构。
 - 输出目录建议用 `<KIT>/output`（包内约定目录，且已在 `.gitignore` 里）。
@@ -159,11 +192,11 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit api
 | 档位 | 中文名 | 需要什么模型 | 特点 |
 |---|---|---|---|
 | `flash` | 极速解析 | 只要 ONNX 小模型 | 最快、质量最低。只用于预览 / 索引 / 初筛，**不作为最终阅读质量** |
-| `basic` | 基础解析 | ONNX 小模型（包内约 0.9 GB） | 快、省显存。纯文本与简单排版效果接近 standard；无版面 VLM |
+| `basic` | 基础解析 | ONNX 小模型（4.5 起约 0.4 GB） | 快、省显存。纯文本与简单排版效果接近 standard；无版面 VLM |
 | `standard` | 标准解析 | 小模型 **+ 版面 VLM**（合计约 2.1 GB） | 默认质量档。公式、表格、多栏排版更准 |
 | `advanced` | 高级解析 | 同 `standard`（只是多花推理算力） | 最难文档、最高质量、最慢 |
 
-`flash` 与 `basic` **不需要版面 VLM**；`standard` 与 `advanced` 需要。以 Office / HTML / MHTML / CSV / EPUB / OFD 为输入时，本地固定按 `flash` 路线解析，档位影响很小。
+`flash` 与 `basic` **不需要版面 VLM**；`standard` 与 `advanced` 需要。以原生文档（Office、WPS、iWork、RTF / ODF、HTML、MHTML、CSV、EPUB、OFD、TeX）为输入时，本地固定按 `flash` 档解析，所选质量档不生效；单文件时还不要传 `--tier`（见 §3.2）。
 
 ### 5.2 判断本机哪一档可用
 
@@ -259,6 +292,7 @@ MinerU 是隐私优先的。
 | 现象 | 含义 | 动作 |
 |---|---|---|
 | 退出码 1 + `错误: 不支持的文件类型: <路径>` | 格式不受支持（如 `.txt`/`.md`） | 直接读源文件，**不要**重试解析 |
+| 退出码 1 + `Tier 'basic' is only supported for PDF and image files` | 给单个原生文档传了 `--tier basic/standard/advanced` | 去掉 `--tier` 重试（自动走 flash）；批量解析不受影响 |
 | 退出码 1 + `错误: <路径>` | 文件不存在或读不到 | 核对路径、确认文件可读 |
 | 产出的 `.md` 体积异常大 | 文档含图，图片以 base64 内联了 | 改用 `-f zip`，读里面的 `markdown.md` |
 | `No mapping for the Unicode character exists...` | 整合包路径含非 ASCII 字符 | 改用 `--tier basic`，或把整包移到纯英文路径（§5.4） |

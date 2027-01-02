@@ -116,7 +116,12 @@ def install_models(tier: str = "standard") -> bool:
     """下载/补全模型（来源 ModelScope，与 MinerU 官方一致）。"""
     print()
     print(f"  [2/2] 下载模型权重（档位 {tier}，来源 ModelScope）")
-    print("        basic    约 0.9 GB —— ONNX 小模型")
+    # 小模型体积按上游随包清单现算（4.1 时约 0.9 GB，4.5 换成新布局后约 0.4 GB）
+    small_hint = ""
+    manifest = pkg_info.release_manifest()
+    if manifest is not None:
+        small_hint = f"约 {sum(manifest[1].values()) / 1024**3:.1f} GB —— "
+    print(f"        basic    {small_hint}ONNX 小模型")
     if tier != "basic":
         print("        standard 再加约 1.2 GB —— 版面 VLM（GGUF）")
     print("        下载可中断，重跑本步骤会断点续传。")
@@ -145,10 +150,6 @@ def install_models(tier: str = "standard") -> bool:
 #   另外新版可能换了模型仓库名/文件名，也要报出来（否则「模型明明在，启动器却
 #   认为缺失」或反过来漏掉新文件）。
 VERSION_PATTERN = re.compile(r"^\d+(\.\d+)*([._-]?(a|b|rc|dev|post)\d*)*$", re.IGNORECASE)
-
-# 只把这些后缀当「权重文件」比对：上游 registry 里还登记了一堆 .yml 配置，
-# 它们属下载随附项，不参与就绪判断，拿来做差异比对只会误报。
-WEIGHT_SUFFIXES: tuple[str, ...] = (".onnx", ".gguf", ".pth", ".safetensors", ".bin")
 
 
 def current_version() -> str | None:
@@ -369,10 +370,6 @@ def sync_self_layer(new_version: str) -> list[str]:
     return notes
 
 
-def _weight_files(paths: list[str] | tuple[str, ...]) -> set[str]:
-    return {p for p in paths if p.lower().endswith(WEIGHT_SUFFIXES)}
-
-
 def upstream_model_catalog() -> dict | None:
     """问上游「这个版本期望哪些模型仓库与权重文件」（只读，不改任何东西）。"""
     script = (
@@ -408,41 +405,46 @@ def upstream_model_catalog() -> dict | None:
 
 
 def check_model_catalog() -> tuple[bool, list[str]]:
-    """比对「新版期望的模型」与「pkg_info.py 登记的清单」，返回 (是否一致, 说明)。"""
+    """升级后核对：新版要的模型本地齐不齐、有没有上一版留下的旧目录。
+
+    模型清单不再抄在 pkg_info 里（改成运行时读上游随包清单），所以这里只回答两件事：
+    现在还要不要重下、旧目录能不能删。
+    """
     catalog = upstream_model_catalog()
     if catalog is None:
         return True, ["[跳过] 读不到新版期望的模型清单（不影响使用，模型状态请看菜单 [4]）"]
 
     issues: list[str] = []
-    small_name = catalog.get("small") or ""
-    vlm_name = catalog.get("vlm") or ""
-    if small_name and small_name != pkg_info.SMALL_MODEL_DIR.name:
-        issues.append(f"小模型目录名变了：新版期望 {small_name}，本包含 {pkg_info.SMALL_MODEL_DIR.name}")
-    if vlm_name and vlm_name != pkg_info.VLM_MODEL_DIR.name:
-        issues.append(f"版面 VLM 目录名变了：新版期望 {vlm_name}，本包含 {pkg_info.VLM_MODEL_DIR.name}")
+    expect_small = catalog.get("small") or ""
+    expect_vlm = catalog.get("vlm") or ""
+    small_ok, small_dir, small_missing = pkg_info.small_model_state()
+    vlm_ok, vlm_dir, vlm_missing = pkg_info.vlm_model_state()
 
-    expected_small = _weight_files(catalog.get("small_files") or [])
-    expected_vlm = _weight_files(catalog.get("vlm_files") or [])
-    added_small = expected_small - set(pkg_info.SMALL_MODEL_FILES)
-    added_vlm = expected_vlm - set(pkg_info.VLM_MODEL_FILES)
-    if added_small:
-        issues.append("新版新增了小模型权重：" + "、".join(sorted(added_small)))
-    if added_vlm:
-        issues.append("新版新增了 VLM 权重：" + "、".join(sorted(added_vlm)))
+    for label, ok, base, missing, expect_name in (
+        ("小模型", small_ok, small_dir, small_missing, expect_small),
+        ("版面 VLM", vlm_ok, vlm_dir, vlm_missing, expect_vlm),
+    ):
+        if ok:
+            continue
+        where = f"新版用 {expect_name or base.name}"
+        detail = f"缺 {len(missing)} 项" if base.is_dir() else "尚未下载"
+        issues.append(f"{label}未就绪：{where}，{detail}（菜单 [5] 选 standard 会自动补下）")
 
-    # 反向：本包登记、新版已不认（说明该文件被淘汰了）
-    known_small = set(catalog.get("small_files") or [])
-    known_vlm = set(catalog.get("vlm_files") or [])
-    stale = (set(pkg_info.SMALL_MODEL_FILES) - known_small) | (set(pkg_info.VLM_MODEL_FILES) - known_vlm)
-    if stale:
-        issues.append("本包登记但新版已不认（可清理）" + "、".join(sorted(stale)))
+    # 上一版留下的模型目录：新版不再引用，留着只占磁盘
+    keep = {expect_small, expect_vlm, small_dir.name, vlm_dir.name} - {""}
+    try:
+        children = sorted(p for p in pkg_info.MODELS_DIR.iterdir() if p.is_dir())
+    except OSError:
+        children = []
+    leftovers = [c.name for c in children if c.name not in keep and not c.name.startswith(".")]
+    if leftovers:
+        issues.append("上一版遗留的模型目录（新版不再使用，确认后可直接删）：" + "、".join(leftovers))
 
-    if issues:
-        return False, issues
-    return True, [
-        f"模型清单与上游一致：{pkg_info.SMALL_MODEL_DIR.name}（小模型）、"
-        f"{pkg_info.VLM_MODEL_DIR.name}（VLM），无需重下"
-    ]
+    if not issues:
+        return True, [
+            f"模型与当前版本匹配：{small_dir.name}（小模型）、{vlm_dir.name}（VLM），无需重下"
+        ]
+    return False, issues
 
 
 # --------------------------------------------------------------------------
