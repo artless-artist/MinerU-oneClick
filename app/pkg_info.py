@@ -411,7 +411,7 @@ def deps_problems() -> list[str]:
 #     本地固定走 flash 档。单文件解析时若还显式传 --tier basic 之类，上游直接报
 #     `Tier 'basic' is only supported for PDF and image files; 'docx' files use tier 'flash'.`
 # 所以解析向导要先认出这类输入：是它就不要再问档位，也不要传 --tier。
-# 清单不写死：跑的时候问上游 mineru.filetypes（4.5.8 叫 FLASH_ONLY_PARSE_EXTENSIONS），
+# 清单不写死：跑的时候问上游 mineru.filetypes（当前叫 FLASH_ONLY_PARSE_EXTENSIONS），
 # 探不到（模块改结构 / 还没装好）才退回下面这份常量。
 FLASH_ONLY_SUFFIXES_FALLBACK = frozenset({
     ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".rtf",

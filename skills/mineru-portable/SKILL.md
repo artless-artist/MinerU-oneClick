@@ -12,7 +12,7 @@ description: 用本机已解压的 MinerU 便携整合包解析本地文档—�
 
 **KIT_ROOT: `<KIT>`**
 
-本文件是官方 [`skills/mineru/SKILL.md`](https://github.com/opendatalab/MinerU/tree/master/skills/mineru) 的**便携包适配版**，对应 **MinerU 4.5.8**（整合包可用菜单 `[6]` 升级到更新的上游版本；上游改过 WebUI 拆包、档位参数名与模型目录，包内自写层都做运行时探测，本文件只约定包内用法）。
+本文件是官方 [`skills/mineru/SKILL.md`](https://github.com/opendatalab/MinerU/tree/master/skills/mineru) 的**便携包适配版**，适用于整合包内的 MinerU（实际版本以 `mineru-kit version` 为准，可用菜单 `[6]` 升级；上游改过 WebUI 拆包、档位参数名与模型目录，包内自写层都做运行时探测，本文件只约定包内用法）。
 
 与官方版的区别只有三处，其余规则一致：
 
@@ -154,7 +154,7 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit par
 | `报告.pdf` | `报告.md` | `报告.zip` | `报告.json` |
 | 目录 `./paper/`（含 a.pdf、b.pdf） | `a.md`、`b.md` | `a.zip`、`b.zip` | `a.json`、`b.json` |
 
-- **`zip` 里是 `markdown.md` + `images/`**（4.5 起切图为 `.webp`，具体后缀以实际文件为准），正文以相对路径引用图片。**推荐默认用 `zip`**：内容完整，且不会把图片的 base64 灌进上下文。
+- **`zip` 里是 `markdown.md` + `images/`**（切图默认 `.webp`，具体后缀以实际文件为准），正文以相对路径引用图片。**推荐默认用 `zip`**：内容完整，且不会把图片的 base64 灌进上下文。
 - **`markdown` 会把图片以 base64 内联在正文里**。文档含图时 `.md` 会急剧膨胀（常见几十 MB），除非确认是纯文字，否则别用这个格式——真要读，改用 `zip` 解出 `markdown.md`。
 - **`middle_json`** 是结构化结果，不含图片数据，适合二次开发或要精确取块结构。
 - 输出目录建议用 `<KIT>/output`（包内约定目录，且已在 `.gitignore` 里）。
@@ -192,8 +192,8 @@ PYTHONUTF8=1 "<KIT>/runtime/python/python.exe" "<KIT>/app/cli.py" mineru-kit api
 | 档位 | 中文名 | 需要什么模型 | 特点 |
 |---|---|---|---|
 | `flash` | 极速解析 | 只要 ONNX 小模型 | 最快、质量最低。只用于预览 / 索引 / 初筛，**不作为最终阅读质量** |
-| `basic` | 基础解析 | ONNX 小模型（4.5 起约 0.4 GB） | 快、省显存。纯文本与简单排版效果接近 standard；无版面 VLM |
-| `standard` | 标准解析 | 小模型 **+ 版面 VLM**（合计约 2.1 GB） | 默认质量档。公式、表格、多栏排版更准 |
+| `basic` | 基础解析 | ONNX 小模型（约 0.4 GB） | 快、省显存。纯文本与简单排版效果接近 standard；无版面 VLM |
+| `standard` | 标准解析 | 小模型 **+ 版面 VLM**（合计约 1.6 GB） | 默认质量档。公式、表格、多栏排版更准 |
 | `advanced` | 高级解析 | 同 `standard`（只是多花推理算力） | 最难文档、最高质量、最慢 |
 
 `flash` 与 `basic` **不需要版面 VLM**；`standard` 与 `advanced` 需要。以原生文档（Office、WPS、iWork、RTF / ODF、HTML、MHTML、CSV、EPUB、OFD、TeX）为输入时，本地固定按 `flash` 档解析，所选质量档不生效；单文件时还不要传 `--tier`（见 §3.2）。
@@ -247,7 +247,7 @@ RuntimeError: No mapping for the Unicode character exists in the target multi-by
 - **下载是按档位精确的**：`--tier basic` 只会下 ONNX 小模型，**不会**顺带下版面 VLM（上游依据 `resolved_tier` 决定是否追加 VLM 仓库）。只想要 basic 的用户可以放心跑补齐。
 - 下载需要联网，模型来自 ModelScope（包内已默认国内源）。
 - 用户也可以双击 `启动MinerU.bat` 用菜单 `[5]` 交互式补齐——那不属于 Agent 的活。
-- **上游版本升级走菜单 `[6]`**（它升完会自动同步 `pkg_info.MINERU_VERSION` 与 `requirements.lock.txt`）。别绕过菜单自己 `pip install --upgrade mineru`：不改那两处，下次补齐依赖会把版本降级回去；4.5 起 WebUI 拆成了独立包，还得写成 `mineru[webui]` 才装得到（否则菜单 `[1]` 报「请运行 pip install "mineru[webui]==<版本>"」）。同理，这也**不属于 Agent 的活**——升级要联网、要确认，交给用户点。
+- **上游版本升级走菜单 `[6]`**（它升完会自动同步 `pkg_info.MINERU_VERSION` 与 `requirements.lock.txt`）。别绕过菜单自己 `pip install --upgrade mineru`：不改那两处，下次补齐依赖会把版本降级回去；新版的 WebUI 是独立包，还得写成 `mineru[webui]` 才装得到（否则菜单 `[1]` 报「请运行 pip install "mineru[webui]==<版本>"」）。同理，这也**不属于 Agent 的活**——升级要联网、要确认，交给用户点。
 - 整合包的档位偏好记在 `<KIT>/data/models/.tier_choice`（一行 `basic` 或 `standard`）。需要知道"用户平时用哪档"时读它；它**不等于**本次该用的档位，仍按 §5.2 的规则判断。
 
 ## 7. 隐私规则

@@ -51,7 +51,7 @@ MinerU/
 ├─ README.md                 # 本文件
 ├─ LICENSE-MinerU.md         # MinerU 官方许可证（再分发请保留）
 ├─ .gitignore               # 分发用忽略规则，避免模型文件入库
-├─ requirements.lock.txt     # 124 个依赖的版本锁定表，供首启精确复现
+├─ requirements.lock.txt     # 依赖的版本锁定表，供首启精确复现
 │
 ├─ app/                      # 启动器与自检（纯 Python，可读可改）
 │  ├─ launcher.py            #   交互菜单、横幅、自检 [4]、补齐 [5]、升级 [6]
@@ -167,8 +167,8 @@ runtime\python\python.exe -m pip install --upgrade "mineru[webui]" -i https://mi
 
 ## 如何自己构建
 
-1. 从 [PyPI](https://pypi.org/project/mineru/) 或 [官方仓库](https://github.com/opendatalab/MinerU) 取 `mineru-4.5.8-py3-none-any.whl`
-2. 用 `scripts\bootstrap_python.ps1` 下载便携 CPython 3.12.15
+1. 从 [PyPI](https://pypi.org/project/mineru/) 或 [官方仓库](https://github.com/opendatalab/MinerU) 取对应版本的 `mineru-<版本>-py3-none-any.whl`
+2. 用 `scripts\bootstrap_python.ps1` 下载便携 CPython（版本由脚本固定）
 3. `runtime\python\python.exe -m pip install -r requirements.lock.txt`（国内先加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`）
 4. `runtime\python\python.exe app\bootstrap.py --tier standard` 预下模型
 5. 手工清理 `__pycache__` / `*.pdb` / `data\{logs,temp,gradio,...}` 后再分发包
